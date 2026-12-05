@@ -1,0 +1,48 @@
+{
+  "version": "0.3.1",
+  "date": "2026-12-05",
+  "commands": [
+    {
+      "command": [
+        "work/dex-fair-export/luau/luau-compile",
+        "--null",
+        "work/art-hotfix/launcher.lua"
+      ],
+      "exit_code": 0,
+      "stdout": "Compiled 3 KLOC into 244 KB bytecode (read 0.00s, parse 0.00s, compile 0.01s)\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "work/dex-fair-export/luau/luau",
+        "work/art-hotfix/checks/test_launcher_v0.3.1.luau"
+      ],
+      "exit_code": 0,
+      "stdout": "PASS full launcher starts at AUTH and keeps modules unexecuted\nPASS verification times out without accepting or clearing cached credentials\nPASS late old success cannot unlock a new attempt\nPASS old rejection cannot erase newer successful authorization\nPASS valid response unlocks but wrong response shape does not\nPASS page connections remain bounded across 100 navigations\nPASS stop ignores an in-flight successful response\nPASS 7 full-launcher checks\nPASS mouse dragging is bounded, release and focus loss stop movement\nPASS touch drag ignores other fingers, hidden GUI cancels drag\nPASS resize and camera replacement clamp a moved window and disconnect the old camera\nPASS launcher never draws an invented fern even when image API is unavailable\nPASS module launch revalidates the key before any game code fetch\nPASS transient failure allows retry without deleting saved keys\nPASS 13 full-launcher checks\nPASS old universal launch timer and fetch cannot reset or execute a later retry\nPASS Switch Key cancels pending universal fetch without executing it after a new login\nPASS 15 full-launcher checks\nPASS server catalog merges with legacy game and adds a managed game without launcher edits\nPASS managed game code uses authenticated POST and correct module/place identifiers\nPASS denied module response never executes code\nPASS managed catalog removal updates open library while legacy game stays\nPASS closing access gate cleans up launcher and catalog callbacks\nPASS timed-out managed fetch cannot execute after it returns late\nPASS 21 launcher checks\nPASS original embedded logo registers without any logo network fetch or invented overlay\nPASS 22 launcher checks\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "work/dex-fair-export/luau/luau",
+        "work/art-hotfix/checks/test_artwork_v0.3.1.luau"
+      ],
+      "exit_code": 0,
+      "stdout": "PASS previous v027 cache is reused with zero network requests\nPASS embedded original logo needs no network download\nPASS slow valid image is accepted after the old 15-second cutoff\nPASS transient failed download retries instead of being cached as false\nPASS a recreated Home page receives an in-flight image without another load\nPASS unload during pending image load prevents later writes and assignment\nPASS missing local image API is reported without invented logo\nPASS new cache also works and texture IsLoaded uncertainty does not erase actual image\nPASS HTTP request transport loads validated PNG without HttpGet when supported\nPASS 9 artwork checks\n",
+      "stderr": ""
+    }
+  ],
+  "full_launcher_checks": 22,
+  "artwork_checks": 9,
+  "original_logo_sha256": "df717d4534fe0a42a4156cc9df7683a1fa47902361fe7455ff6c0bc7232c96d0",
+  "original_logo_bytes": 55934,
+  "unchanged_logic": [
+    "authorization",
+    "module launch",
+    "IY launch",
+    "module catalog"
+  ],
+  "synthetic_fern_removed": true,
+  "asset_files_modified": false,
+  "live_roblox_tested": false,
+  "confirmed_defect": "Old loader permanently negative-cached failures and discarded successful image responses after15 seconds. Synthetic fern could overlap PNG when IsLoaded is inaccurate. Exact executor/network failure on user device not independently measured."
+}

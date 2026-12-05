@@ -1,0 +1,88 @@
+{
+  "version": "0.3.3",
+  "date": "2026-12-05",
+  "commands": [
+    {
+      "command": [
+        "work/dex-fair-export/luau/luau-compile",
+        "--null",
+        "work/art-hotfix/launcher.lua"
+      ],
+      "exit_code": 0,
+      "stdout": "Compiled 3 KLOC into 245 KB bytecode (read 0.00s, parse 0.00s, compile 0.01s)\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "work/dex-fair-export/luau/luau",
+        "work/art-hotfix/checks/test_launcher_v0.3.3.luau"
+      ],
+      "exit_code": 0,
+      "stdout": "PASS full launcher starts at AUTH and keeps modules unexecuted\nPASS verification times out without accepting or clearing cached credentials\nPASS late old success cannot unlock a new attempt\nPASS old rejection cannot erase newer successful authorization\nPASS valid response unlocks but wrong response shape does not\nPASS page connections remain bounded across 100 navigations\nPASS stop ignores an in-flight successful response\nPASS 7 full-launcher checks\nPASS mouse dragging is bounded, release and focus loss stop movement\nPASS touch drag ignores other fingers, hidden GUI cancels drag\nPASS resize and camera replacement clamp a moved window and disconnect the old camera\nPASS launcher never draws an invented fern even when image API is unavailable\nPASS module launch revalidates the key before any game code fetch\nPASS transient failure allows retry without deleting saved keys\nPASS 13 full-launcher checks\nPASS old universal launch timer and fetch cannot reset or execute a later retry\nPASS Switch Key cancels pending universal fetch without executing it after a new login\nPASS 15 full-launcher checks\nPASS server catalog merges with legacy game and adds a managed game without launcher edits\nPASS managed game code uses authenticated POST and correct module/place identifiers\nPASS denied module response never executes code\nPASS managed catalog removal updates open library while legacy game stays\nPASS closing access gate cleans up launcher and catalog callbacks\nPASS timed-out managed fetch cannot execute after it returns late\nPASS 21 launcher checks\nPASS original embedded logo registers without any logo network fetch or invented overlay\nPASS 22 launcher checks\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "work/dex-fair-export/luau/luau",
+        "work/art-hotfix/checks/test_artwork_v0.3.3.luau"
+      ],
+      "exit_code": 0,
+      "stdout": "PASS new isolated artwork cache is reused with zero network requests\nPASS embedded original logo needs no network download\nPASS slow valid image is accepted after the old 15-second cutoff\nPASS transient failed download retries instead of being cached as false\nPASS a recreated Home page receives an in-flight image without another load\nPASS unload during pending image load prevents later writes and assignment\nPASS missing local image API is reported without invented logo\nPASS new cache also works and texture IsLoaded uncertainty does not erase actual image\nPASS HTTP request fallback loads PNG when native HttpGet fails\nPASS ASCII PNG transport loads when binary HTTP is unavailable\nPASS old unverified cache cannot shadow restored original artwork\nPASS 11 artwork checks\n",
+      "stderr": ""
+    }
+  ],
+  "full_launcher_checks": 22,
+  "artwork_checks": 11,
+  "original_logo_sha256": "df717d4534fe0a42a4156cc9df7683a1fa47902361fe7455ff6c0bc7232c96d0",
+  "original_logo_bytes": 55934,
+  "unchanged_logic": [
+    "authorization",
+    "module launch",
+    "IY launch",
+    "module catalog"
+  ],
+  "synthetic_fern_removed": true,
+  "asset_files_modified": false,
+  "live_roblox_tested": false,
+  "confirmed_defect": "User screenshot confirms v0.3.2 still lacks hero, wallpaper and Infinite Yield artwork while embedded logo appears. Exact executor failure unknown. Added ASCII base64 transport of exact original PNGs, with binary fallback and isolated v033 cache; module/auth/catalog blocks unchanged. No live Roblox validation.",
+  "original_asset_decode": {
+    "command": [
+      "work/dex-fair-export/luau/luau",
+      "work/art-hotfix/checks/test_original_png_decode.local.luau"
+    ],
+    "exit_code": 0,
+    "stdout": "PASS dashboard-wallpaper.png exact original CRC32 and size\nPASS featured-banner-v038.png exact original CRC32 and size\nPASS fern-corners.png exact original CRC32 and size\nPASS fern-logo.png exact original CRC32 and size\nPASS infinite-yield-card.png exact original CRC32 and size\nPASS infinite-yield.png exact original CRC32 and size\nPASS 6 original asset decode checks\n",
+    "assets": [
+      {
+        "file": "dashboard-wallpaper.png",
+        "bytes": 934935,
+        "sha256": "4e7f42d6ce0e6791e239ad8818aa66de0cfb867637e8d5ba4295ec5c177d8206"
+      },
+      {
+        "file": "featured-banner-v038.png",
+        "bytes": 260364,
+        "sha256": "df7aaa345dfdcb20c3689f0a4771498d04fde097aaffde3bd3198303921cffd9"
+      },
+      {
+        "file": "fern-corners.png",
+        "bytes": 1267638,
+        "sha256": "037dc03dac78c098bb640211a88375f837df4350cf3af48daa54635a89674d9c"
+      },
+      {
+        "file": "fern-logo.png",
+        "bytes": 55934,
+        "sha256": "df717d4534fe0a42a4156cc9df7683a1fa47902361fe7455ff6c0bc7232c96d0"
+      },
+      {
+        "file": "infinite-yield-card.png",
+        "bytes": 85432,
+        "sha256": "4bb953f3bfe899439303a86770e10778f2d229ba0c7ace70ef255a2e143ef70f"
+      },
+      {
+        "file": "infinite-yield.png",
+        "bytes": 55205,
+        "sha256": "71fa68f3b5984f3473ea542166615aad3553ace379698348a5e7a92ae8b52ce1"
+      }
+    ]
+  }
+}
