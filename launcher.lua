@@ -1,5 +1,5 @@
 -- PAPOROTNIC HUB | universal launcher
-local VERSION="0.2.40"
+local VERSION="0.3.0"
 local Runtime=(function()
 local Runtime={}
 function Runtime.scope()
@@ -49,6 +49,7 @@ end
 
 local BASE = "https://raw.githubusercontent.com/paporotnicsir/PaporotnicHub/refs/heads/main/"
 local CATALOG_URL = BASE .. "catalog.json"
+local MODULE_BASE="https://paporotnic.duckdns.org"
 -- Layered artwork v0.2.27. Every PNG is an independent file in assets/.
 -- To display artwork in Roblox, use a Roblox uploaded Image ID, OR an executor
 -- with writefile + getcustomasset / getsynasset. Without either, safe GUI fallbacks remain.
@@ -106,7 +107,7 @@ local FALLBACK = {
             id = "release-020", version = "v0.2.0", name = "Launcher redesign",
             summary = "Larger interface, fern background and a dedicated Releases page.",
             updates = {
-                {version="v"..VERSION,title="Launcher reliability fixes",body="Verification timeout, page cleanup, validated graphics and bounded dragging.",bodyRu="Таймаут проверки, очистка страниц, проверка картинок и ограничение перемещения окна."},
+                {version="v"..VERSION,title="Server modules and dynamic catalog",body="Managed games, protected delivery and automatic catalog updates.",bodyRu="Игры из серверного каталога, защищённая выдача и обновление карточек."},
                 {version = "v0.2.39", title = "Active Status Indicator",
                   body = "Added a fixed green status dot with a subtle glow to the ACTIVE badge.",
                   bodyRu = "В плашку ACTIVE добавлен зелёный индикатор с лёгким свечением."},
@@ -636,10 +637,12 @@ local selectedTab = "home"
 local selectedGameDetailsId = nil -- UI-only selection, always resolved from catalog.json
 local scriptCategory = "games" -- Game Scripts / Universal Scripts
 local universalRunning = false
+local moduleDelivery=nil
 local universalAttempt=nil
 local statusText = ""
 local uiPhase = "BOOT" -- BOOT / AUTH / UNLOCKING / MAIN
 local verifyingKey = false
+local managedCatalogStatus="pending"
 local verificationSerial=0
 local VERIFY_TIMEOUT=15
 -- Incremented on Switch Key to cancel any in-flight module fetch from a prior session.
@@ -759,6 +762,31 @@ local function attachLayer(image,key)
   end
   graphicWaiters[key]=nil;graphicBusy[key]=nil
  end)
+end
+
+local gameThumbCache={}
+local function attachGameIcon(image,item)
+    if type(item)~="table"or type(item.thumbnailUrl)~="string"or not item.thumbnailUrl:match("^https://[%w%.%-]+%.rbxcdn%.com/")or type(item.thumbnailKey)~="string"or #item.thumbnailKey~=16 or item.thumbnailKey:find("[^0-9a-f]")then return end
+    if type(customAssetFn)~="function"or type(readfile)~="function"or type(writefile)~="function"then return end
+    local function assign(uri)
+        local previous=image.Image;image.Image=uri
+        task.delay(10,function()if alive and image.Parent and image.Image==uri and not image.IsLoaded then image.Image=previous end end)
+    end
+    local key=item.thumbnailKey
+    if gameThumbCache[key]then assign(gameThumbCache[key]);return end
+    task.spawn(function()
+        local path="PaporotnicHub/game_"..key..".png"
+        local good,body=pcall(readfile,path)
+        if not good or type(body)~="string"or #body>3000000 or not Runtime.png(body,{bytes=#body,w=512,h=512})then
+            good,body=pcall(function()return game:HttpGet(item.thumbnailUrl)end)
+            if not alive or not good or type(body)~="string"or #body>3000000 or not Runtime.png(body,{bytes=#body,w=512,h=512})then return end
+            ensureDataFolder();local written,result=pcall(writefile,path,body)
+            if not written or result==false then return end
+            local readOK,data=pcall(readfile,path);if not readOK or data~=body then return end
+        end
+        local registered,uri=pcall(customAssetFn,path)
+        if alive and registered and type(uri)=="string"and #uri>0 then gameThumbCache[key]=uri;if image.Parent then assign(uri)end end
+    end)
 end
 
 local function repaintPalette(skipRender)
@@ -1084,29 +1112,52 @@ local function verifyKey(key, onSuccess, onRejected, onFailure)
 end
 
 local function launch(row)
-    if verifyingKey then return end
+    if verifyingKey or row.moduleId and moduleDelivery then return end
     local launchEpoch = sessionEpoch
     if not authenticated or type(approvedKey) ~= "string" then info(T("unauth"),true); return end
     if not isSupported(row) then info(T("unsupported"),true); return end
     if row.enabled == false then info(T("unavailable"),true); return end
-    if not trustedUrl(row.script) then info(T("badUrl"),true); return end
+    if not row.moduleId and not trustedUrl(row.script) then info(T("badUrl"),true); return end
 
     -- Check the key again immediately before loading a game module.
     -- A key revoked/expired since the initial activation must be rejected.
     verifyKey(approvedKey, function()
         if not alive or launchEpoch ~= sessionEpoch or not authenticated then return end
+        local delivery=row.moduleId and {}or nil
+        if delivery then
+            moduleDelivery=delivery
+            task.delay(20,function()
+                if alive and moduleDelivery==delivery and not delivery.executing then
+                    delivery.expired=true;moduleDelivery=nil
+                    info(lang=="ru"and "Загрузка модуля превысила 20 секунд. Повтори запуск."or "Module download timed out. Try again.",true)
+                end
+            end)
+        end
+        local function releaseDelivery()if delivery and moduleDelivery==delivery then moduleDelivery=nil end end
         info(T("loading"))
         task.spawn(function()
-            local fetched, code = pcall(function() return game:HttpGet(row.script) end)
-            if not alive or launchEpoch ~= sessionEpoch or not authenticated then return end
-            if not fetched or type(code)~="string" then info(T("loadFail")..tostring(code),true); return end
-            if type(loadstring)~="function" then info(T("loadFail").."loadstring unavailable",true); return end
+            local fetched,code=pcall(function()
+                if not row.moduleId then return game:HttpGet(row.script)end
+                local requester=(syn and syn.request)or http_request or request
+                assert(type(requester)=="function","HTTP request API unavailable")
+                local response=requester({Url=MODULE_BASE.."/v1/modules/fetch",Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode({key=approvedKey,hub="paporotnic-hub",hwid=getDeviceHWID(),module_id=row.moduleId,place_id=game.PlaceId})})
+                assert(type(response)=="table"and tonumber(response.StatusCode or response.Status)==200,"Module access rejected or service unavailable")
+                local data=HttpService:JSONDecode(response.Body or "")
+                assert(type(data)=="table"and data.ok==true and data.module_id==row.moduleId and type(data.code)=="string"and #data.code>0 and #data.code<=4*1024*1024,"Invalid module response")
+                assert(type(data.sha256)=="string"and #data.sha256==64 and not data.sha256:find("[^0-9a-f]"),"Missing module checksum")
+                return data.code
+            end)
+            if not alive or launchEpoch ~= sessionEpoch or not authenticated or delivery and delivery.expired then releaseDelivery();return end
+            if not fetched or type(code)~="string" then releaseDelivery();info(T("loadFail")..tostring(code),true); return end
+            if type(loadstring)~="function" then releaseDelivery();info(T("loadFail").."loadstring unavailable",true); return end
             local buildOK, fn = pcall(function() return loadstring(code) end)
-            if not buildOK or type(fn)~="function" then info(T("loadFail")..tostring(fn),true); return end
+            if not buildOK or type(fn)~="function" then releaseDelivery();info(T("loadFail")..tostring(fn),true); return end
             -- Lua cannot terminate a module already running, but a pending
             -- network fetch must never start a module after Switch Key.
             if launchEpoch ~= sessionEpoch or not authenticated then return end
+            if delivery then delivery.executing=true end
             local launched,err=pcall(fn)
+            releaseDelivery()
             if not alive or launchEpoch ~= sessionEpoch then return end
             if launched then
                 if type(row.id)=="string" then
@@ -1237,7 +1288,7 @@ local function renderHome()
     local function thinBorder(parent,color,alpha)
         create("UIStroke",{Color=color or palette.border,Thickness=1,Transparency=alpha or 0.65},parent)
     end
-    local function imageOverlay(parent,url,radius)
+    local function imageOverlay(parent,url,radius,item)
         if type(url)~="string" or url=="" then return nil end
         -- v0.2.31 card art geometry, restored as requested.
         local img=create("ImageLabel",{
@@ -1248,6 +1299,7 @@ local function renderHome()
             ImageTransparency=0.16
         },parent)
         corner(img,radius or 11)
+        if item then attachGameIcon(img,item)end
         return img
     end
     local function section(parent,ru,en,target,category)
@@ -1397,7 +1449,7 @@ local function renderHome()
             palette.highlight,0,12,72,48,true)
         letter.TextXAlignment=Enum.TextXAlignment.Center
         if tonumber(item.universeId) then
-            imageOverlay(cover,gameIconContent(item),11)
+            imageOverlay(cover,gameIconContent(item),11,item)
         end
         local itemTitle=textAt(tile,tostring(item.title or "Game"),12,palette.text,10,102,156,28,true)
         itemTitle.Size=UDim2.new(1,-20,0,27)
@@ -1513,6 +1565,7 @@ local function renderGameScripts(panel)
                 Image=thumb,ScaleType=Enum.ScaleType.Crop,ImageTransparency=.04
             },holder)
             corner(artwork,11)
+            attachGameIcon(artwork,item)
         end
         return holder
     end
@@ -2564,7 +2617,7 @@ renderRightRail=function()
     local updates=rrPanel(485,150)
     rrLabel(updates,L("Обновления","Latest Updates"),15,palette.text,13,8,250,28,true)
     local recent={
-        {"v"..VERSION,L("Исправления лаунчера","Launcher reliability fixes")},
+        {"v"..VERSION,L("Серверные модули","Server modules")},
         {"v0.2.39",L("Индикатор активности","Active Status Indicator")},
         {"v0.2.38",L("Положение баннера","Banner Position Fix")},
         {"v0.2.37",L("Фирменный баннер","Signature Artwork")},
@@ -2619,8 +2672,10 @@ end)
 
 local introBlur = nil
 local diagnostics
+local catalogEpoch=0
 local function stop()
     if not alive then return end
+    catalogEpoch+=1
     alive=false;verificationSerial+=1;verifyingKey=false;dragging=false
     if cameraViewportConnection then cameraViewportConnection:Disconnect();cameraViewportConnection=nil end
     returnToAuthGate=nil
@@ -2638,7 +2693,7 @@ local function stop()
 end
 diagnostics=function()
     local images={};for key,state in pairs(imageStates)do images[key]=table.clone(state)end
-    return {version=VERSION,phase=uiPhase,verifying=verifyingKey,launchingUniversal=universalRunning,images=images,connections={permanent=#permanentConnections.items,page=#pageConnections.items}}
+    return {version=VERSION,phase=uiPhase,module_catalog=managedCatalogStatus,verifying=verifyingKey,launchingUniversal=universalRunning,images=images,connections={permanent=#permanentConnections.items,page=#pageConnections.items}}
 end
 global.__PaporotnicLauncherDiagnostics=diagnostics
 global.__PaporotnicLauncherStop=stop
@@ -2904,7 +2959,7 @@ local function playLaunchIntro()
             info(T("switchBusy"),true)
             return
         end
-        dragging=false;universalAttempt=nil;universalRunning=false
+        dragging=false;universalAttempt=nil;universalRunning=false;moduleDelivery=nil
         sessionEpoch = sessionEpoch + 1
         rememberMe=false
         local cacheCleared=not supportsSessionFiles or clearSessionKey()
@@ -3074,6 +3129,46 @@ local function playLaunchIntro()
         end
     end
 end
+
+-- Public metadata contains no source code or license credentials.
+local legacyGames=table.clone(catalog.games or {})
+local catalogFetching=false
+local managedSignature
+local function refreshModuleCatalog()
+    if not alive or catalogFetching then return end
+    catalogFetching=true;catalogEpoch+=1;local epoch=catalogEpoch
+    task.delay(12,function()if alive and epoch==catalogEpoch and catalogFetching then catalogEpoch+=1;catalogFetching=false;managedCatalogStatus="timeout"end end)
+    task.spawn(function()
+        local good,data=pcall(function()
+            local requester=(syn and syn.request)or http_request or request
+            assert(type(requester)=="function")
+            local response=requester({Url=MODULE_BASE.."/v1/catalog",Method="GET",Headers={Accept="application/json"}})
+            assert(type(response)=="table"and tonumber(response.StatusCode or response.Status)==200)
+            assert(type(response.Body)=="string"and #response.Body<=1024*1024)
+            return HttpService:JSONDecode(response.Body)
+        end)
+        if not alive or epoch~=catalogEpoch then return end
+        catalogFetching=false
+        if not good or type(data)~="table"or data.ok~=true or data.schema~=1 or type(data.games)~="table"or #data.games>500 then managedCatalogStatus="unavailable";return end
+        local managed={};local seen={};local universes={}
+        for _,item in ipairs(data.games)do
+            if type(item)~="table"or type(item.id)~="string"or #item.id>64 or not item.id:match("^[a-z0-9][a-z0-9_-]*$")or seen[item.id]or type(item.title)~="string"or #item.title>1200 or type(item.description)~="string"or #item.description>8000 or type(item.version)~="string"or #item.version>48 or type(item.placeIds)~="table"or #item.placeIds<1 or #item.placeIds>20 or type(item.universeId)~="number"or item.universeId<1 or item.universeId>9007199254740991 or item.universeId~=math.floor(item.universeId)then managedCatalogStatus="invalid";return end
+            for _,id in ipairs(item.placeIds)do if type(id)~="number"or id<1 or id>9007199254740991 or id~=math.floor(id)then managedCatalogStatus="invalid";return end end
+            seen[item.id]=true;universes[item.universeId]=true
+            table.insert(managed,{id=item.id,moduleId=item.id,title=item.title,description=item.description,version=item.version,placeIds=item.placeIds,universeId=item.universeId,enabled=true,thumbnailUrl=item.thumbnailUrl,thumbnailKey=item.thumbnailKey})
+        end
+        local combined={};for _,row in ipairs(legacyGames)do if not universes[row.universeId]then table.insert(combined,row)end end
+        for _,row in ipairs(managed)do table.insert(combined,row)end
+        local signature=HttpService:JSONEncode(combined)
+        managedCatalogStatus="ready"
+        if signature~=managedSignature then
+            managedSignature=signature;catalog.games=combined
+            if uiPhase=="MAIN"and (selectedTab=="home"or selectedTab=="games")then render()end
+        end
+    end)
+end
+refreshModuleCatalog()
+task.spawn(function()while alive do task.wait(30);if alive then refreshModuleCatalog()end end end)
 
 task.spawn(playLaunchIntro)
 print("[Paporotnic Universal Launcher] v"..VERSION.." | PlaceId="..tostring(game.PlaceId))
