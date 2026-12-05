@@ -1,5 +1,5 @@
 -- PAPOROTNIC HUB | universal launcher
-local VERSION="0.3.1"
+local VERSION="0.3.2"
 local Runtime=(function()
 local Runtime={}
 function Runtime.scope()
@@ -744,38 +744,45 @@ end
 local function resolveLayeredImage(key,valid)
  local function active()return alive and(not valid or valid())end
  local direct=premiumImageId(PREMIUM_ASSETS[key]);if direct then return direct end
- local fileName,spec=LAYERED_FILES[key],imageSpecs[key]
- if not fileName or not spec then return nil,'unknown image'end
+ local fileName=LAYERED_FILES[key]
+ if not fileName then return nil,'unknown image'end
  if type(customAssetFn)~='function'then return nil,'local image API unavailable'end
- -- Reuse the unchanged artwork that worked before the new cache was introduced.
- if type(imageRead)=='function'then
-  for _,prefix in ipairs({'art_v027_','art_v040_'})do
-   local path='PaporotnicHub/'..prefix..fileName
-   local readOK,body=pcall(imageRead,path)
-   if readOK and Runtime.png(body,spec)then
-    local uri=imageURI(path);if uri then return uri end
+ -- Preserve the v0.2.39 executor bridge: a registered local PNG does not
+ -- require readfile to return exactly the same bytes as the downloaded file.
+ local existsFn=(type(isfile)=='function'and isfile)or global.isfile
+ for _,prefix in ipairs({'art_v027_','art_v040_'})do
+  local path='PaporotnicHub/'..prefix..fileName;local existing=false
+  if type(existsFn)=='function'then local ok,value=pcall(existsFn,path);existing=ok and value==true
+  elseif type(imageRead)=='function'then local ok,value=pcall(imageRead,path);existing=ok and type(value)=='string'and #value>8 end
+  if existing then local uri=imageURI(path);if uri then return uri end end
+ end
+ if type(imageWrite)~='function'then return nil,'image write API unavailable'end
+ local body
+ if key=='fernLogo'then body=EmbeddedLogo.decode()
+ else
+  local ok,value=pcall(function()return game:HttpGet(BASE..'assets/'..fileName)end)
+  if ok and type(value)=='string'and #value>64 and #value<3000000 and value:sub(1,8)=='\137PNG\r\n\26\n' then body=value end
+  if not body then
+   local requester=(syn and syn.request)or http_request or request
+   if type(requester)=='function'then
+    local fetched,response=pcall(requester,{Url=BASE..'assets/'..fileName,Method='GET',Timeout=12})
+    if fetched and type(response)=='table'and tonumber(response.StatusCode or response.Status)==200 then
+     local data=response.Body
+     if type(data)=='string'and #data>64 and #data<3000000 and data:sub(1,8)=='\137PNG\r\n\26\n' then body=data end
+    end
    end
   end
  end
- if type(imageWrite)~='function'then return nil,'image write API unavailable'end
- local data
- if key=='fernLogo'then data=EmbeddedLogo.decode()
- else data=downloadImage(BASE..'assets/'..fileName,spec)end
- if not data or not Runtime.png(data,spec)then return nil,'downloaded PNG failed validation'end
+ if not body then return nil,'image download unavailable'end
  if not active()then return nil,'cancelled'end
- ensureDataFolder()
- local path='PaporotnicHub/art_v040_'..fileName
- local written,result=pcall(imageWrite,path,data)
+ ensureDataFolder();local path='PaporotnicHub/art_v027_'..fileName
+ local written,result=pcall(imageWrite,path,body)
  if not written or result==false then return nil,'image write failed'end
- if type(imageRead)=='function'then
-  local readOK,body=pcall(imageRead,path)
-  if not readOK or body~=data then return nil,'image readback failed'end
- end
  if not active()then return nil,'cancelled'end
- local uri=imageURI(path)
- if uri then return uri end
+ local uri=imageURI(path);if uri then return uri end
  return nil,'image registration failed'
 end
+
 local function assignLayer(image,key,uri)
  image.Image=uri
  if image.IsLoaded then imageState(key,'loaded')end
