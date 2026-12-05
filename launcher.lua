@@ -1,4 +1,35 @@
--- PAPOROTNIC HUB | universal launcher v0.2.39
+-- PAPOROTNIC HUB | universal launcher
+local VERSION="0.2.40"
+local Runtime=(function()
+local Runtime={}
+function Runtime.scope()
+ local scope={items={}}
+ function scope:add(c)table.insert(self.items,c);return c end
+ function scope:clear()for _,c in ipairs(self.items)do pcall(function()c:Disconnect()end)end;table.clear(self.items)end
+ return scope
+end
+function Runtime.window(x,y,vx,vy,scale)
+ local w,h=1332*scale,754*scale
+ return w+16>vx and vx/2 or math.clamp(x,w/2+8,vx-w/2-8),h+16>vy and vy/2 or math.clamp(y,h/2+8,vy-h/2-8)
+end
+function Runtime.png(body,spec)
+ if type(body)~='string'or #body~=spec.bytes or body:sub(1,8)~='\137PNG\r\n\26\n' then return false end
+ local function u32(at)local a,b,c,d=body:byte(at,at+3);if not d then return nil end;return ((a*256+b)*256+c)*256+d end
+ if u32(9)~=13 or body:sub(13,16)~='IHDR'or u32(17)~=spec.w or u32(21)~=spec.h then return false end
+ local at=9;local chunks=0;local idat=false
+ while at<=#body-11 do
+  chunks+=1;if chunks>10000 then return false end
+  local size=u32(at);if not size or size>#body-at-11 then return false end
+  local kind=body:sub(at+4,at+7)
+  if kind=='IDAT'then idat=true end
+  if kind=='IEND'then return idat and size==0 and at+11==#body end
+  at+=size+12
+ end
+ return false
+end
+return Runtime
+
+end)()
 -- 3-second loading gate, key-only entry, and quiet accent-glow interface.
 -- Based on the user's v0.2.14 launcher; auth API and game module flow preserved.
 
@@ -60,8 +91,8 @@ local function gameIconContent(item)
 end
 
 local FALLBACK = {
-    version = "0.2.39 (offline catalog)",
-    latestVersion = "Paporotnic Hub Core v0.2.8",
+    version = VERSION.." (offline catalog)",
+    latestVersion = "Paporotnic Hub Core v"..VERSION,
     lifetimePrice = "$ ?? / TBA",
     announcement = "Welcome, LIL Paporotnics! The universal hub is online.",
     releases = {
@@ -75,6 +106,7 @@ local FALLBACK = {
             id = "release-020", version = "v0.2.0", name = "Launcher redesign",
             summary = "Larger interface, fern background and a dedicated Releases page.",
             updates = {
+                {version="v"..VERSION,title="Launcher reliability fixes",body="Verification timeout, page cleanup, validated graphics and bounded dragging.",bodyRu="Таймаут проверки, очистка страниц, проверка картинок и ограничение перемещения окна."},
                 {version = "v0.2.39", title = "Active Status Indicator",
                   body = "Added a fixed green status dot with a subtle glow to the ACTIVE badge.",
                   bodyRu = "В плашку ACTIVE добавлен зелёный индикатор с лёгким свечением."},
@@ -271,7 +303,7 @@ local strings = {
         releaseSub="Новости и изменения Paporotnic Hub", totalGames="Игр в каталоге", authState="Статус доступа",
         accessPublic="PUBLIC / TEST", accessGranted="Ключ активирован", accessNeed="Ожидает ключ",
         patches="ПОДОБНОВЛЕНИЙ", expandedHint="Нажми на релиз, чтобы увидеть изменения",
-        releaseBuild="СБОРКА ЛАУНЧЕРА: v0.2.39",
+        releaseBuild="СБОРКА ЛАУНЧЕРА: v"..VERSION,
         themeHeading="ТЕМА ОФОРМЛЕНИЯ", themeHint="Изменения применяются сразу. Сохранение работает, если исполнитель поддерживает запись файлов.",
         themeForest="ЛЕСНАЯ", themeOcean="НОЧНОЙ ОКЕАН", themeEmber="ЗАКАТ", themeViolet="ФИОЛЕТОВАЯ", themeActive="ВЫБРАНО",
          gateSubtitle="Для доступа к хабу требуется ключ", gateIdle="Введите ключ для продолжения.",
@@ -338,7 +370,7 @@ local strings = {
         releaseSub="News and changes for Paporotnic Hub", totalGames="Games in catalog", authState="Access status",
         accessPublic="PUBLIC / TEST", accessGranted="Key activated", accessNeed="Awaiting key",
         patches="PATCHES", expandedHint="Click a release to view its updates",
-        releaseBuild="LAUNCHER BUILD: v0.2.39",
+        releaseBuild="LAUNCHER BUILD: v"..VERSION,
         themeHeading="COLOR THEME", themeHint="Themes apply instantly. Saving needs executor file access.",
         themeForest="FOREST", themeOcean="NIGHT OCEAN", themeEmber="SUNSET", themeViolet="VIOLET", themeActive="ACTIVE",
          gateSubtitle="An access key is required to continue", gateIdle="Enter your key to continue.",
@@ -594,7 +626,8 @@ local function clearSessionKey()
     return false
 end
 
-local uiConnections = {}
+local permanentConnections,pageConnections=Runtime.scope(),Runtime.scope()
+local buildingPage=false
 local alive = true
 local authenticated = false
 local approvedKeyKind = nil -- "temporary" or "lifetime", confirmed by the VPS response.
@@ -603,9 +636,12 @@ local selectedTab = "home"
 local selectedGameDetailsId = nil -- UI-only selection, always resolved from catalog.json
 local scriptCategory = "games" -- Game Scripts / Universal Scripts
 local universalRunning = false
+local universalAttempt=nil
 local statusText = ""
 local uiPhase = "BOOT" -- BOOT / AUTH / UNLOCKING / MAIN
 local verifyingKey = false
+local verificationSerial=0
+local VERIFY_TIMEOUT=15
 -- Incremented on Switch Key to cancel any in-flight module fetch from a prior session.
 local sessionEpoch = 0
 local returnToAuthGate = nil
@@ -628,8 +664,7 @@ end
 
 local function connect(signal, cb)
     local c = signal:Connect(cb)
-    table.insert(uiConnections, c)
-    return c
+    return (buildingPage and pageConnections or permanentConnections):add(c)
 end
 local function create(class, props, parent)
     local x = Instance.new(class)
@@ -652,63 +687,78 @@ local function create(class, props, parent)
     if tracked then themeBindings[x]=tracked end
     return x
 end
--- Executor-local image bridge. Roblox ImageLabel cannot read PNG bytes directly.
--- We only download pictures from our own static repo, never code here.
--- Fail gracefully if an executor does not provide the necessary APIs.
-local graphicCache, graphicWaiters, graphicBusy = {}, {}, {}
-local customAssetFn = (type(getcustomasset)=="function" and getcustomasset)
-    or (type(getsynasset)=="function" and getsynasset)
-    or (type(global.getcustomasset)=="function" and global.getcustomasset)
-    or (type(global.getsynasset)=="function" and global.getsynasset)
-
-local function resolveLayeredImage(key)
-    local direct = premiumImageId(PREMIUM_ASSETS[key])
-    if direct then return direct end
-    local fileName = LAYERED_FILES[key]
-    if not fileName or type(customAssetFn)~="function" then return nil end
-    local filePath = "PaporotnicHub/art_v027_" .. fileName
-    local existing = false
-    if type(isfile)=="function" then
-        local ok,result = pcall(isfile,filePath)
-        existing = ok and result == true
-    elseif type(readfile)=="function" then
-        local ok,result=pcall(readfile,filePath)
-        existing = ok and type(result)=="string" and #result>8
-    end
-    if not existing and type(writefile)=="function" then
-        local downloaded,body=pcall(function()
-            return game:HttpGet(BASE.."assets/"..fileName)
-        end)
-        if downloaded and type(body)=="string" and #body>64 and #body<3000000
-            and body:sub(1,8)=="\137PNG\r\n\26\n" then
-            if type(makefolder)=="function" then pcall(makefolder,"PaporotnicHub") end
-            local written=pcall(writefile,filePath,body)
-            existing=written
-        end
-    end
-    if not existing then return nil end
-    local ok,asset=pcall(customAssetFn,filePath)
-    if ok and type(asset)=="string" and #asset>0 then return asset end
-    return nil
+local imageSpecs={
+ heroBanner={bytes=260364,w=1000,h=342},infiniteYield={bytes=55205,w=500,h=500},
+ infiniteYieldCard={bytes=85432,w=988,h=494},fernLogo={bytes=55934,w=256,h=256},
+ fernCorners={bytes=1267638,w=1332,h=750},wallpaper={bytes=934935,w=1332,h=750}
+}
+local imageStates={}
+local graphicCache,graphicWaiters,graphicBusy={},{},{}
+local customAssetFn=(type(getcustomasset)=='function'and getcustomasset)
+ or(type(getsynasset)=='function'and getsynasset)
+ or(type(global.getcustomasset)=='function'and global.getcustomasset)
+ or(type(global.getsynasset)=='function'and global.getsynasset)
+local function imageState(key,status,reason)imageStates[key]={status=status,reason=reason}end
+local function resolveLayeredImage(key,valid)
+ local function active()return alive and(not valid or valid())end
+ local direct=premiumImageId(PREMIUM_ASSETS[key]);if direct then return direct end
+ local fileName,spec=LAYERED_FILES[key],imageSpecs[key]
+ if not fileName or not spec then return nil,'unknown image'end
+ if type(customAssetFn)~='function'or type(readfile)~='function'then return nil,'local image API unavailable'end
+ local path='PaporotnicHub/art_v040_'..fileName
+ local ok,body=pcall(readfile,path)
+ if not ok or not Runtime.png(body,spec)then
+  if type(writefile)~='function'then return nil,'image cache unavailable'end
+  local fetched,data=pcall(function()return game:HttpGet(BASE..'assets/'..fileName)end)
+  if not fetched or not Runtime.png(data,spec)then return nil,'downloaded PNG failed validation'end
+  if not active()then return nil,'cancelled'end
+  ensureDataFolder()
+  local written,result=pcall(writefile,path,data)
+  if not written or result==false then return nil,'image write failed'end
+  local readOK,readback=pcall(readfile,path)
+  if not readOK or readback~=data then return nil,'image readback failed'end
+ end
+ if not active()then return nil,'cancelled'end
+ local registered,uri=pcall(customAssetFn,path)
+ if not registered or type(uri)~='string'or #uri==0 then return nil,'image registration failed'end
+ return uri
+end
+local function assignLayer(image,key,uri)
+ image.Image=uri
+ if image.IsLoaded then imageState(key,'loaded')end
+ task.delay(10,function()
+  if alive and image.Parent and image.Image==uri and not image.IsLoaded then imageState(key,'texture_timeout','URI registered; texture not loaded')end
+ end)
 end
 local function attachLayer(image,key)
-    local direct=premiumImageId(PREMIUM_ASSETS[key])
-    if direct then image.Image=direct; return end
-    if graphicCache[key] then image.Image=graphicCache[key]; return end
-    if graphicCache[key]==false then return end
-    graphicWaiters[key]=graphicWaiters[key] or {}
-    table.insert(graphicWaiters[key],image)
-    if graphicBusy[key] then return end
-    graphicBusy[key]=true
-    task.spawn(function()
-        local asset=resolveLayeredImage(key)
-        graphicCache[key]=asset or false
-        for _,target in ipairs(graphicWaiters[key] or {}) do
-            if target and target.Parent and asset then target.Image=asset end
-        end
-        graphicWaiters[key]=nil
-        graphicBusy[key]=nil
-    end)
+ local function observe()
+  if not alive or not image.Parent then return end
+  if image.Image~=''and image.IsLoaded then imageState(key,'loaded')end
+ end
+ connect(image:GetPropertyChangedSignal('IsLoaded'),observe)
+
+ local direct=premiumImageId(PREMIUM_ASSETS[key])
+ if direct then imageState(key,'registered');assignLayer(image,key,direct);observe();return end
+ if graphicCache[key]then assignLayer(image,key,graphicCache[key]);observe();return end
+ if graphicCache[key]==false then return end
+ graphicWaiters[key]=graphicWaiters[key]or {};table.insert(graphicWaiters[key],image)
+ if graphicBusy[key]then return end
+ local attempt={};graphicBusy[key]=attempt;imageState(key,'loading')
+ task.delay(15,function()
+  if alive and graphicBusy[key]==attempt then
+   graphicBusy[key]=nil;graphicWaiters[key]=nil;graphicCache[key]=false
+   imageState(key,'fallback','image request timed out after 15 seconds')
+  end
+ end)
+ task.spawn(function()
+  local asset,reason=resolveLayeredImage(key,function()return graphicBusy[key]==attempt end)
+  if not alive or graphicBusy[key]~=attempt then return end
+  graphicCache[key]=asset or false;imageState(key,asset and 'registered'or 'fallback',reason)
+  for _,target in ipairs(graphicWaiters[key]or {})do
+   if target.Parent and asset then assignLayer(target,key,asset) end
+  end
+  graphicWaiters[key]=nil;graphicBusy[key]=nil
+ end)
 end
 
 local function repaintPalette(skipRender)
@@ -889,6 +939,7 @@ local function card(parent, height)
     return x
 end
 local function clearPage()
+    pageConnections:clear()
     for _,child in ipairs(content:GetChildren()) do child:Destroy() end
 end
 local function info(text, warning)
@@ -939,25 +990,33 @@ local function getDeviceHWID()
     return value -- Only sent to our own HTTPS API, never printed or stored locally.
 end
 
-local function verifyKey(key, onSuccess, onRejected)
+local function verifyKey(key, onSuccess, onRejected, onFailure)
+    local function failed(message)info(message,true);if type(onFailure)=="function"then pcall(onFailure)end end
     local auth = catalog.auth or {}
     local url = auth.verifyUrl
     if type(url) ~= "string" or not url:match("^https://") or not url:match("/v1/verify$") then
-        info(T("authNeedServer"), true)
+        failed(T("authNeedServer"))
         return
     end
     local requester = (syn and syn.request) or http_request or request
-    if type(requester) ~= "function" then info(T("verifyFail"), true); return end
+    if type(requester) ~= "function" then failed(T("verifyFail")); return end
     key = tostring(key or ""):match("^%s*(.-)%s*$")
-    if #key < 4 or #key > 128 then info(T("invalid"), true); return end
+    if #key < 4 or #key > 128 then failed(T("invalid")); return end
     if verifyingKey then return end
 
+    verificationSerial+=1;local attempt=verificationSerial
     verifyingKey = true
     authenticated = false
     approvedKey = nil
     approvedKeyKind = nil
     approvedSecondsLeft = nil
     info(lang == "ru" and "Проверяем ключ..." or "Verifying key...")
+    task.delay(VERIFY_TIMEOUT,function()
+        if not alive or attempt~=verificationSerial or not verifyingKey then return end
+        verificationSerial+=1;verifyingKey=false
+        failed(lang=="ru"and "Сервер не ответил за 15 секунд. Повтори проверку."or "Verification timed out after 15 seconds. Try again.")
+        task.defer(function()if alive then render()end end)
+    end)
     task.spawn(function()
         local success, result = pcall(function()
             return requester({
@@ -967,13 +1026,13 @@ local function verifyKey(key, onSuccess, onRejected)
                 Body = HttpService:JSONEncode({ key = key, hub = "paporotnic-hub", hwid = getDeviceHWID() }),
             })
         end)
-        if not alive then return end
+        if not alive or attempt~=verificationSerial then return end
         verifyingKey = false
-        if not success or type(result) ~= "table" then info(T("verifyFail"), true); return end
+        if not success or type(result) ~= "table" then failed(T("verifyFail")); return end
 
         local status = tonumber(result.StatusCode or result.Status)
         local parsed, data = pcall(function() return HttpService:JSONDecode(result.Body or "") end)
-        if not parsed or type(data) ~= "table" then info(T("verifyFail"), true); return end
+        if not parsed or type(data) ~= "table" then failed(T("verifyFail")); return end
 
         if status == 200 and data.ok == true and data.code == "valid" and data.hub == "paporotnic-hub" then
             authenticated = true
@@ -990,6 +1049,7 @@ local function verifyKey(key, onSuccess, onRejected)
             return
         end
 
+        if type(onFailure)=="function"then pcall(onFailure)end
         authenticated = false
         approvedKey = nil
         approvedKeyKind = nil
@@ -1006,9 +1066,9 @@ local function verifyKey(key, onSuccess, onRejected)
         elseif reason == "hwid_mismatch" then
             info(lang == "ru" and "HWID не совпадает. Требуется сброс привязки." or "HWID mismatch. Device reset required.", true)
         elseif status == 403 or reason == "invalid_key" then
-            info(T("invalid"), true)
+            info(T("invalid"),true)
         else
-            info(T("verifyFail"), true)
+            info(T("verifyFail"),true)
         end
         -- Network failures and rate limits are not proof that the key is invalid.
         -- Clear Remember Me only when the VPS definitively rejects a credential.
@@ -1066,43 +1126,46 @@ local function launchInfiniteYield()
     if universalRunning or verifyingKey then info(T("infiniteBusy"),true); return end
     if not authenticated or type(approvedKey)~="string" then info(T("unauth"),true); return end
     local launchEpoch = sessionEpoch
+    local token={};universalAttempt=token;local fetchPending=true
+    local function release()if universalAttempt==token then universalRunning=false end end
     universalRunning=true
     -- The external script executes with the permissions of the user's executor.
     -- Its source can change upstream. It is never launched automatically.
     verifyKey(approvedKey,function()
-        if not alive or launchEpoch~=sessionEpoch or not authenticated then
-            universalRunning=false
+        if not alive or launchEpoch~=sessionEpoch or universalAttempt~=token or not authenticated then
+            release()
             return
         end
         info(T("infiniteLoading"))
         task.spawn(function()
             if type(loadstring)~="function" then
-                universalRunning=false
+                release()
                 info(T("infiniteMissing"),true)
                 return
             end
             local fetched, code=pcall(function() return game:HttpGet(INFINITE_YIELD_SOURCE) end)
-            if not alive or launchEpoch~=sessionEpoch or not authenticated then
-                universalRunning=false
+            if not alive or launchEpoch~=sessionEpoch or universalAttempt~=token or not authenticated then
+                release()
                 return
             end
             if not fetched or type(code)~="string" or #code==0 then
-                universalRunning=false
+                release()
                 info(T("loadFail")..tostring(code),true)
                 return
             end
             local compiled, fn=pcall(function() return loadstring(code) end)
             if not compiled or type(fn)~="function" then
-                universalRunning=false
+                release()
                 info(T("loadFail")..tostring(fn),true)
                 return
             end
-            if not alive or launchEpoch~=sessionEpoch or not authenticated then
-                universalRunning=false
+            if not alive or launchEpoch~=sessionEpoch or universalAttempt~=token or not authenticated then
+                release()
                 return
             end
+            fetchPending=false
             local launched,err=pcall(fn)
-            universalRunning=false
+            release()
             if not alive or launchEpoch~=sessionEpoch then return end
             if launched then
                 info(T("infiniteLoaded"))
@@ -1111,12 +1174,12 @@ local function launchInfiniteYield()
                 info(T("loadFail")..tostring(err),true)
             end
         end)
-    end)
-    -- Network/denial path: verifyKey calls onRejected only for firm rejection.
-    -- A transient failure leaves universalRunning set, so guard with a bounded
-    -- task and session token; it never authorizes a script by itself.
+    end,nil,function()fetchPending=false;if universalAttempt==token then release() end end)
+    -- A timed-out image/code fetch cannot launch later or unlock another attempt.
     task.delay(20,function()
-        if alive and launchEpoch==sessionEpoch then universalRunning=false end
+        if alive and launchEpoch==sessionEpoch and universalAttempt==token and fetchPending then
+            release();universalAttempt=nil
+        end
     end)
 end
 
@@ -2138,6 +2201,8 @@ end
 
 function render()
     if not alive or not content then return end
+    buildingPage=true
+    local good,why=xpcall(function()
     -- Repaint navigation selection and language on every page change.
     for _,entry in ipairs(sidebarButtons) do
         local nav=entry.button
@@ -2174,6 +2239,9 @@ function render()
     elseif selectedTab=="releases" then renderReleases()
     elseif selectedTab=="settings" then renderSettings()
     else renderHome() end
+    end,debug.traceback)
+    buildingPage=false
+    if not good then warn("[Paporotnic Launcher] "..tostring(why))end
 end
 
 screen=create("ScreenGui",{Name="PaporotnicUniversalLauncher",ResetOnSpawn=false,
@@ -2189,15 +2257,29 @@ corner(root,15)
 local rootStroke=create("UIStroke",{Thickness=1,Color=palette.highlight,Transparency=1,Enabled=false},root)
 themeBindings[rootStroke]={Color="highlight"}
 premiumScale=create("UIScale",{Scale=1},root)
+local windowMoved=false
+local dragging,dragStart,startCenter=false,nil,nil
+local cameraViewportConnection
+local function positionWindow(x,y)
+    local camera=workspace.CurrentCamera;local vp=camera and camera.ViewportSize or Vector2.new(1600,900)
+    local cx,cy=Runtime.window(x,y,vp.X,vp.Y,premiumScale.Scale)
+    root.Position=UDim2.fromOffset(cx,cy)
+end
 local function fitPremiumWindow()
-    local camera=workspace.CurrentCamera
-    local vp=camera and camera.ViewportSize or Vector2.new(1600,900)
+    local camera=workspace.CurrentCamera;local vp=camera and camera.ViewportSize or Vector2.new(1600,900)
     premiumScale.Scale=math.clamp(math.min((vp.X-28)/1332,(vp.Y-30)/754),0.48,1)
+    dragging=false
+    local p=root.Position
+    positionWindow(windowMoved and (p.X.Scale*vp.X+p.X.Offset)or vp.X/2,windowMoved and (p.Y.Scale*vp.Y+p.Y.Offset)or vp.Y/2)
 end
-fitPremiumWindow()
-if workspace.CurrentCamera then
-    connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"),fitPremiumWindow)
+local function bindCamera()
+    if cameraViewportConnection then cameraViewportConnection:Disconnect();cameraViewportConnection=nil end
+    local camera=workspace.CurrentCamera
+    if camera then cameraViewportConnection=camera:GetPropertyChangedSignal("ViewportSize"):Connect(fitPremiumWindow)end
+    fitPremiumWindow()
 end
+bindCamera()
+connect(workspace:GetPropertyChangedSignal("CurrentCamera"),bindCamera)
 
 -- First visual layer: true graphic wallpaper. All controls are separate GUI elements.
 dashboardWallpaper=create("ImageLabel",{
@@ -2222,13 +2304,22 @@ local brandMark=create("Frame",{
     Size=UDim2.fromOffset(48,48),BackgroundColor3=palette.background,
     BackgroundTransparency=1,BorderSizePixel=0
 },top)
-local brandFallback=txt(brandMark,"",25,palette.highlight,48,Enum.TextXAlignment.Center)
-brandFallback.Font=Enum.Font.GothamBold
+local brandFallback=create("Frame",{Name="FernFallback",Size=UDim2.fromScale(1,1),BackgroundTransparency=1},brandMark)
+local function fernStroke(x,y,length,width,angle)
+    local leaf=create("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(length,width),Rotation=angle,BackgroundColor3=Color3.fromRGB(101,244,43),BorderSizePixel=0},brandFallback)
+    corner(leaf,5)
+end
+fernStroke(24,25,45,2,-55)
+for i=0,6 do local x,y=12+i*3.5,40-i*4.8;fernStroke(x-3,y-5,13-i*.8,3,65);fernStroke(x+6,y,13-i*.8,3,-18)end
 local brandFern=create("ImageLabel",{
     Name="RealFernLogo",Position=UDim2.fromOffset(0,0),Size=UDim2.fromScale(1,1),
     BackgroundTransparency=1,BorderSizePixel=0,Image="",ScaleType=Enum.ScaleType.Fit
 },brandMark)
+local function updateBrandFallback()brandFallback.Visible=brandFern.Image==""or not brandFern.IsLoaded end
+connect(brandFern:GetPropertyChangedSignal("IsLoaded"),updateBrandFallback)
+updateBrandFallback()
 attachLayer(brandFern,"fernLogo")
+updateBrandFallback()
 titleLabel=txt(top,"Paporotnic Hub",24,palette.text,37)
 titleLabel.Font=Enum.Font.GothamBold
 titleLabel.Position=UDim2.fromOffset(77,10)
@@ -2257,7 +2348,7 @@ local function headerChip(textValue,x,w)
 end
 local stateChip,stateText=headerChip("●  ACCESS VERIFIED",326,170)
 local apiChip,apiText=headerChip("KEY SYSTEM",510,139)
-local buildChip,buildText=headerChip("HUB  v0.2.39",663,150)
+local buildChip,buildText=headerChip("HUB  v"..VERSION,663,150)
 
 local profile=create("Frame",{Position=UDim2.new(1,-333,0,9),Size=UDim2.fromOffset(189,58),
     BackgroundColor3=palette.headerActions,BorderSizePixel=0},top)
@@ -2473,10 +2564,10 @@ renderRightRail=function()
     local updates=rrPanel(485,150)
     rrLabel(updates,L("Обновления","Latest Updates"),15,palette.text,13,8,250,28,true)
     local recent={
+        {"v"..VERSION,L("Исправления лаунчера","Launcher reliability fixes")},
         {"v0.2.39",L("Индикатор активности","Active Status Indicator")},
         {"v0.2.38",L("Положение баннера","Banner Position Fix")},
         {"v0.2.37",L("Фирменный баннер","Signature Artwork")},
-        {"v0.2.36",L("Исправление фона аватарки","Avatar Backplate Fix")},
     }
     for i,r in ipairs(recent) do
         local y=40+(i-1)*26
@@ -2498,31 +2589,40 @@ footerLabel.Position=UDim2.new(1,-315,1,-20)
 footerLabel.Size=UDim2.new(0,295,0,18)
 footerLabel.TextXAlignment=Enum.TextXAlignment.Center
 
-local dragging,dragStart,startPos=false,nil,nil
-connect(top.InputBegan,function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
-        dragging=true;dragStart=input.Position;startPos=root.Position
+local dragHandle=create("TextButton",{Name="WindowDragHandle",Size=UDim2.new(1,-345,1,0),BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=10},top)
+connect(dragHandle.InputBegan,function(input)
+    if not alive or not screen.Enabled or uiPhase~="MAIN"or UIS:GetFocusedTextBox()then return end
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+        dragging=input;dragStart=input.Position
+        local camera=workspace.CurrentCamera;local vp=camera and camera.ViewportSize or Vector2.new(1600,900)
+        startCenter=Vector2.new(root.Position.X.Scale*vp.X+root.Position.X.Offset,root.Position.Y.Scale*vp.Y+root.Position.Y.Offset)
     end
 end)
 connect(UIS.InputChanged,function(input)
-    if not dragging or not dragStart or not startPos then return end
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        local delta=input.Position-dragStart
-        root.Position=UDim2.new(startPos.X.Scale,startPos.X.Offset+delta.X,startPos.Y.Scale,startPos.Y.Offset+delta.Y)
-    end
+    if not dragging then return end
+    if not screen.Enabled or not alive then dragging=false;return end
+    local touch=dragging.UserInputType==Enum.UserInputType.Touch
+    if touch and input~=dragging or not touch and input.UserInputType~=Enum.UserInputType.MouseMovement then return end
+    windowMoved=true;local delta=input.Position-dragStart
+    positionWindow(startCenter.X+delta.X,startCenter.Y+delta.Y)
 end)
 connect(UIS.InputEnded,function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging=false end
+    if dragging and (input==dragging or dragging.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseButton1)then dragging=false end
 end)
+connect(UIS.WindowFocusReleased,function()dragging=false end)
+connect(screen:GetPropertyChangedSignal("Enabled"),function()if not screen.Enabled then dragging=false end end)
+
 connect(UIS.InputBegan,function(input,processed)
     if processed or UIS:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.F7 then screen.Enabled=not screen.Enabled end
 end)
 
 local introBlur = nil
+local diagnostics
 local function stop()
     if not alive then return end
-    alive=false
+    alive=false;verificationSerial+=1;verifyingKey=false;dragging=false
+    if cameraViewportConnection then cameraViewportConnection:Disconnect();cameraViewportConnection=nil end
     returnToAuthGate=nil
     authenticated=false
     approvedKey=nil
@@ -2531,10 +2631,16 @@ local function stop()
         pcall(function() introBlur:Destroy() end)
         introBlur = nil
     end
-    for _,c in ipairs(uiConnections) do pcall(function() c:Disconnect() end) end
+    pageConnections:clear();permanentConnections:clear()
     if screen then screen:Destroy() end
+    if global.__PaporotnicLauncherDiagnostics==diagnostics then global.__PaporotnicLauncherDiagnostics=nil end
     if global.__PaporotnicLauncherStop==stop then global.__PaporotnicLauncherStop=nil end
 end
+diagnostics=function()
+    local images={};for key,state in pairs(imageStates)do images[key]=table.clone(state)end
+    return {version=VERSION,phase=uiPhase,verifying=verifyingKey,launchingUniversal=universalRunning,images=images,connections={permanent=#permanentConnections.items,page=#pageConnections.items}}
+end
+global.__PaporotnicLauncherDiagnostics=diagnostics
 global.__PaporotnicLauncherStop=stop
 render()
 if not catalogOk then info(T("offline"),true) end
@@ -2798,6 +2904,7 @@ local function playLaunchIntro()
             info(T("switchBusy"),true)
             return
         end
+        dragging=false;universalAttempt=nil;universalRunning=false
         sessionEpoch = sessionEpoch + 1
         rememberMe=false
         local cacheCleared=not supportsSessionFiles or clearSessionKey()
@@ -2969,4 +3076,4 @@ local function playLaunchIntro()
 end
 
 task.spawn(playLaunchIntro)
-print("[Paporotnic Universal Launcher] v0.2.35 | PlaceId="..tostring(game.PlaceId))
+print("[Paporotnic Universal Launcher] v"..VERSION.." | PlaceId="..tostring(game.PlaceId))
