@@ -1,0 +1,19 @@
+{
+  "compile": {
+    "command": [
+      "work/dex-fair-export/luau/luau-compile",
+      "--null",
+      "work/car-tycoon-hide/public/launcher.lua"
+    ],
+    "exit_code": 0
+  },
+  "runtime": {
+    "command": [
+      "work/dex-fair-export/luau/luau",
+      "work/car-tycoon-hide/checks/test_launcher_v0.3.5.local.luau"
+    ],
+    "exit_code": 0,
+    "output": "PASS full launcher starts at AUTH and keeps modules unexecuted\nPASS verification times out without accepting or clearing cached credentials\nPASS late old success cannot unlock a new attempt\nPASS old rejection cannot erase newer successful authorization\nPASS valid response unlocks but wrong response shape does not\nPASS page connections remain bounded across 100 navigations\nPASS stop ignores an in-flight successful response\nPASS 7 full-launcher checks\nPASS mouse dragging is bounded, release and focus loss stop movement\nPASS touch drag ignores other fingers, hidden GUI cancels drag\nPASS resize and camera replacement clamp a moved window and disconnect the old camera\nPASS launcher never draws an invented fern even when image API is unavailable\nPASS module launch revalidates the key before any game code fetch\nPASS transient failure allows retry without deleting saved keys\nPASS 13 full-launcher checks\nPASS old universal launch timer and fetch cannot reset or execute a later retry\nPASS Switch Key cancels pending universal fetch without executing it after a new login\nPASS 15 full-launcher checks\nPASS server catalog merges with legacy game and adds a managed game without launcher edits\nPASS managed game code uses authenticated POST and correct module/place identifiers\nPASS denied module response never executes code\nPASS managed catalog removal updates open library while legacy game stays\nPASS closing access gate cleans up launcher and catalog callbacks\nPASS timed-out managed fetch cannot execute after it returns late\nPASS 21 launcher checks\nPASS original embedded logo registers without any logo network fetch or invented overlay\nPASS 22 launcher checks\nPASS Car Tycoon absent before server publication\nPASS Car Tycoon absent with failed static and managed catalogs\nPASS server publication restores Car Tycoon and authenticated delivery\nPASS server removal cannot resurrect legacy Car Tycoon\nPASS 26 launcher checks\n"
+  },
+  "scope": "Only version and fallback Car Tycoon block changed in launcher; every other byte including embedded artwork preserved. No real Roblox verification."
+}

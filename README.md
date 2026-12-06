@@ -1,3 +1,7 @@
+# Launcher v0.3.5 — server-only Car Tycoon
+
+Removed the legacy Car Tycoon card from catalog.json and the embedded fallback. Public hub.lua is removed. Car Tycoon appears only when its module is published in the server catalog. Existing authentication, server module delivery and artwork are unchanged. Restart the normal loader to receive the update.
+
 # Paporotnic Hub Launcher v0.3.1
 
 Существующий loader.lua загружает launcher.lua из main. Добавлен серверный каталог игр и закрытая выдача модулей. Для новых игр требуется установить серверное обновление Modules v0.5.0 и открыть только API-маршруты /v1/catalog и /v1/modules/fetch. До этого остаётся прежний каталог.

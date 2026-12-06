@@ -1,5 +1,5 @@
 -- PAPOROTNIC HUB | universal launcher
-local VERSION="0.3.4"
+local VERSION="0.3.5"
 local Runtime=(function()
 local Runtime={}
 function Runtime.scope()
@@ -217,15 +217,7 @@ local FALLBACK = {
         }
     },
     auth = { mode = "server", verifyUrl = "" },
-    games = {
-        {
-            id = "disassemble_car_tycoon", title = "Disassemble Car Tycoon",
-            description = "Containers ESP, TP, Movement, Auction, Configs",
-            version = "v9.0", placeIds = {89472775643845},
-            universeId = 10537055421, enabled = true,
-            script = BASE .. "hub.lua"
-        }
-    }
+    games = {}
 }
 
 local catalog = FALLBACK
